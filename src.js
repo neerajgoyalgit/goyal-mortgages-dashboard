@@ -655,7 +655,7 @@ async function showBookedClients(){
  const main=$('#main');if(!main||!session)return;
  const section=document.createElement('section');section.className='section booked-section';section.id='bookedClientsPanel';
  section.innerHTML=`<div class="eyebrow">PRIVATE ADVISER WORKSPACE</div><h3>Booked clients · Rate rebooking monitor</h3><p>Separate from website visitor registrations. Store booked mortgage products and review rate opportunities. Automatic alerts are not active.</p><form id="bookedClientForm" class="booked-form"></form><h4>Booked mortgage applications</h4><p id="bookedListStatus" role="status"></p><div id="bookedClientsList"></div><div class="booked-actions"><button id="bookedPrev" class="secondary" type="button">Previous</button><span id="bookedPage"></span><button id="bookedNext" class="secondary" type="button">Next</button></div>`;
- main.appendChild(section);bookedForm();await loadBookedClients();await showBrokerOpportunities(section);await showSavedBrokerOpportunities(section);
+ main.appendChild(section);bookedForm();await loadBookedClients();await showClientRateWatch(section);await showBrokerOpportunities(section);await showSavedBrokerOpportunities(section);
 }
 async function loadBookedClients(){
  const status=$('#bookedListStatus'),list=$('#bookedClientsList');if(!status||!list)return;
@@ -752,4 +752,40 @@ async function showSavedBrokerOpportunities(section){
  $('#brokerSavedScan').onclick=async()=>{try{status.textContent='Scanning eligible candidates…';const result=await request('POST');await refresh();status.textContent=`Scan complete: ${result.scanned} candidate(s), ${result.inserted} newly saved, ${result.already_seen} already saved. No emails sent.`;}catch(error){status.textContent=error.message;}};
  $('#brokerSavedRefresh').onclick=refresh;
  await refresh();
+}
+
+async function showClientRateWatch(section){
+ const panel=document.createElement('div');panel.className='booked-opportunities';
+ panel.innerHTML=`<h4>Mortgage Rate Watch · Manual observations</h4><p>Record a permitted, manually verified product observation for a booked client. Lower rates are review candidates, not confirmed savings or switching advice.</p>
+ <form id="watchForm" class="booked-form"><label>Booked client<select name="client" required></select></label><label>Observed lender<input name="lender" required maxlength="200"></label><label>Product code<input name="code" required maxlength="200"></label><label>Rate (%)<input name="rate" type="number" min="0" max="30" step="0.0001" required></label><label>Product fee (£)<input name="fee" type="number" min="0" step="0.01"></label><label>Source / verification note<input name="source" required maxlength="500"></label><button class="primary" type="submit">Record observation</button></form><p id="watchStatus" role="status"></p><div id="watchHistory"></div>`;
+ section.appendChild(panel);
+ const form=panel.querySelector('form'),status=panel.querySelector('#watchStatus'),history=panel.querySelector('#watchHistory'),select=form.elements.client;
+ const clients=new Map();
+ try{
+  const {data,error}=await supabase.from('broker_clients').select('id,client_name,lender,booked_rate_percent,booked_product_fee_gbp,mortgage_amount_gbp,repayment_type,mortgage_term_months,booked_product_code').eq('monitoring_enabled',true).in('application_status',['submitted','offered','exchange']).order('client_name').limit(1000);
+  if(error)throw error;
+  select.add(new Option('Select booked client',''));
+  for(const c of data||[]){clients.set(c.id,c);select.add(new Option(c.client_name+' · '+c.lender+' · '+Number(c.booked_rate_percent).toFixed(2)+'%',c.id));}
+  if(!clients.size)status.textContent='No active monitored applications.';
+ }catch(e){status.textContent='Watchlist unavailable: '+e.message;form.querySelector('button').disabled=true;return;}
+ const refresh=async()=>{
+  history.replaceChildren();const c=clients.get(select.value);if(!c)return;
+  const {data,error}=await supabase.from('client_rate_observations').select('*').eq('broker_client_id',c.id).order('observed_at',{ascending:false}).limit(100);
+  if(error){status.textContent=error.message;return;}
+  for(const o of data||[]){
+   const row=document.createElement('article');row.className='booked-client-row';
+   const detail=document.createElement('div'),title=document.createElement('strong'),desc=document.createElement('p'),note=document.createElement('small');
+   title.textContent=o.lender+' · '+o.product_code+' · '+Number(o.rate_percent).toFixed(2)+'%';
+   const delta=Number(c.booked_rate_percent)-Number(o.rate_percent);
+   desc.textContent=(delta>0?delta.toFixed(2)+' percentage points lower — review required':delta<0?(-delta).toFixed(2)+' percentage points higher':'Same rate')+' · Fee: '+(o.product_fee_gbp==null?'Unknown':money(o.product_fee_gbp));
+   if(c.repayment_type==='repayment'&&Number(c.mortgage_term_months)>0){const n=Number(c.mortgage_term_months)/12;const saving=repayment(Number(c.mortgage_amount_gbp),Number(c.booked_rate_percent),n)-repayment(Number(c.mortgage_amount_gbp),Number(o.rate_percent),n);desc.textContent+=' · Indicative monthly payment reduction: '+money(saving)+' (before fees)';}
+   note.textContent=new Date(o.observed_at).toLocaleString('en-GB')+' · '+o.source_note;
+   const review=document.createElement('select');review.setAttribute('aria-label','Observation review status');for(const v of ['pending','reviewed','dismissed'])review.add(new Option(v,v));review.value=o.review_status;
+   review.onchange=async()=>{const {error}=await supabase.from('client_rate_observations').update({review_status:review.value}).eq('id',o.id).select('id').single();if(error){status.textContent=error.message;review.value=o.review_status;}else{o.review_status=review.value;status.textContent='Review status saved.';}};
+   detail.append(title,desc,note,review);row.append(detail);history.append(row);
+  }
+  if(!data?.length)history.textContent='No observations recorded for this client.';
+ };
+ select.onchange=()=>{const c=clients.get(select.value);form.elements.lender.value=c?.lender||'';form.elements.code.value=c?.booked_product_code||'';refresh();};
+ form.onsubmit=async e=>{e.preventDefault();const c=clients.get(select.value);if(!c)return;const button=form.querySelector('button');button.disabled=true;try{const f=form.elements;const {error}=await supabase.from('client_rate_observations').insert({broker_client_id:c.id,lender:f.lender.value.trim(),product_code:f.code.value.trim(),rate_percent:Number(f.rate.value),product_fee_gbp:f.fee.value===''?null:Number(f.fee.value),source_note:f.source.value.trim()});if(error)throw error;status.textContent='Observation recorded. Adviser verification required.';await refresh();}catch(e){status.textContent=e.message;}finally{button.disabled=false;}};
 }
