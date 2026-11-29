@@ -777,7 +777,10 @@ async function showClientRateWatch(section){
   history.replaceChildren();const c=clients.get(select.value);if(!c)return;
   const {data,error}=await supabase.from('client_rate_observations').select('*').eq('broker_client_id',c.id).order('observed_at',{ascending:false}).limit(100);
   if(error){status.textContent=error.message;return;}
-  for(const o of data||[]){
+  const groups=new Map();
+  for(const observation of data||[]){const key=JSON.stringify([observation.lender.trim().toLowerCase(),observation.product_code.trim().toLowerCase(),Number(observation.rate_percent),observation.product_fee_gbp==null?null:Number(observation.product_fee_gbp)]);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(observation);}
+  for(const group of groups.values()){
+   const o=group[0];
    const row=document.createElement('article');row.className='booked-client-row';
    const detail=document.createElement('div'),title=document.createElement('strong'),desc=document.createElement('p'),note=document.createElement('small');
    title.textContent=o.lender+' · '+o.product_code+' · '+Number(o.rate_percent).toFixed(2)+'%';
@@ -787,7 +790,9 @@ async function showClientRateWatch(section){
    note.textContent=new Date(o.observed_at).toLocaleString('en-GB')+' · '+o.source_note;
    const review=document.createElement('select');review.setAttribute('aria-label','Observation review status');for(const v of ['pending','reviewed','dismissed'])review.add(new Option(v,v));review.value=o.review_status;
    review.onchange=async()=>{const {error}=await supabase.from('client_rate_observations').update({review_status:review.value}).eq('id',o.id).select('id').single();if(error){status.textContent=error.message;review.value=o.review_status;}else{o.review_status=review.value;status.textContent='Review status saved.';}};
-   detail.append(title,desc,note,review);row.append(detail);history.append(row);
+   detail.append(title,desc,note,review);
+   if(group.length>1){const expanded=document.createElement('details'),summary=document.createElement('summary');summary.textContent=group.length+' observations in recent history · expand earlier records';expanded.append(summary);for(const previous of group.slice(1)){const line=document.createElement('p');line.textContent=new Date(previous.observed_at).toLocaleString('en-GB')+' · '+previous.source_note+' · '+previous.review_status;expanded.append(line);}detail.append(expanded);}
+   row.append(detail);history.append(row);
   }
   if(!data?.length)history.textContent='No observations recorded for this client.';
  };
