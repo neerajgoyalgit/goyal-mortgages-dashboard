@@ -14,6 +14,13 @@ export default async function handler(req,res){
  const db=createClient(url,key,options);
  const {data:admin,error:ae}=await db.from('dashboard_admins').select('user_id').eq('user_id',user.id).maybeSingle();
  if(ae)throw ae;if(!admin)return send(403,{error:'Administrator required'});
+ if(req.body?.action==='list'){
+ const clientId=req.body?.client_id;
+ if(typeof clientId!=='string'||!/^[0-9a-f-]{36}$/i.test(clientId))return send(400,{error:'Invalid client ID'});
+ const {data,error}=await db.from('client_rate_alert_queue').select('id,observation_id,status,rate_percent,product_fee_gbp,created_at,sent_at').eq('broker_client_id',clientId).order('created_at',{ascending:false}).limit(100);
+ if(error)throw error;
+ return send(200,{alerts:data});
+ }
  const id=req.body?.observation_id;
  if(typeof id!=='string'||!/^[0-9a-f-]{36}$/i.test(id))return send(400,{error:'Invalid observation ID'});
  const {data:o,error:oe}=await db.from('client_rate_observations').select('*').eq('id',id).single();
