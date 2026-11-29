@@ -627,6 +627,7 @@ async function brokerRequest(method,body){
 const bookedFields=[
  ['client_name','Client name','text',true],['client_email','Email (optional)','email'],['client_phone','Phone (optional)','tel'],
  ['lender','Booked lender','text',true],['booked_product_name','Booked product name','text',true],
+ ['booked_product_code','Original product code (optional)','text'],['mortgage_term_months','Mortgage term (months)','number'],
  ['booked_rate_percent','Booked interest rate (%)','number',true],['booked_product_fee_gbp','Booked product fee (£)','number'],
  ['mortgage_amount_gbp','Mortgage amount (£)','number',true],['property_value_gbp','Property value (£)','number',true],
  ['mortgage_purpose','Mortgage purpose','select',true,['purchase','remortgage','product_transfer','buy_to_let','other']],
@@ -641,13 +642,13 @@ let editingBookedId=null;
 function bookedForm(client={}){
  editingBookedId=client.id||null;
  const form=$('#bookedClientForm');
- form.innerHTML=`<h4>${editingBookedId?'Edit booked mortgage':'Add booked mortgage'}</h4><div class="booked-grid">${bookedFields.map(([name,label,type,required,options])=>`<label>${esc(label)}${type==='select'?`<select name="${name}" ${required?'required':''}><option value="">Select</option>${options.map(o=>`<option value="${o}" ${client[name]===o?'selected':''}>${esc(o.replaceAll('_',' '))}</option>`).join('')}</select>`:`<input name="${name}" type="${type}" ${required?'required':''} ${type==='number'?'min="0" step="any"':''} value="${esc(client[name]??'')}"/>`}</label>`).join('')}</div><label class="booked-checkbox"><input name="monitoring_enabled" type="checkbox" ${client.monitoring_enabled!==false?'checked':''}/> Monitor this booking (alerts not yet active)</label><div class="booked-actions"><button class="primary" type="submit">${editingBookedId?'Save changes':'Save booked mortgage'}</button><button id="cancelBookedEdit" class="secondary" type="button">Clear form</button></div><p id="bookedSaveStatus" role="status"></p>`;
+ form.innerHTML=`<h4>${editingBookedId?'Edit booked mortgage':'Add booked mortgage'}</h4><div class="booked-grid">${bookedFields.map(([name,label,type,required,options])=>`<label>${esc(label)}${type==='select'?`<select name="${name}" ${required?'required':''}><option value="">Select</option>${options.map(o=>`<option value="${o}" ${client[name]===o?'selected':''}>${esc(o.replaceAll('_',' '))}</option>`).join('')}</select>`:`<input name="${name}" type="${type}" ${required?'required':''} ${type==='number'?(name==='mortgage_term_months'?'min="1" max="600" step="1"':'min="0" step="any"'):''} value="${esc(client[name]??'')}"/>`}</label>`).join('')}</div><label class="booked-checkbox"><input name="monitoring_enabled" type="checkbox" ${client.monitoring_enabled!==false?'checked':''}/> Monitor this booking (alerts not yet active)</label><div class="booked-actions"><button class="primary" type="submit">${editingBookedId?'Save changes':'Save booked mortgage'}</button><button id="cancelBookedEdit" class="secondary" type="button">Clear form</button></div><p id="bookedSaveStatus" role="status"></p>`;
  $('#cancelBookedEdit').onclick=()=>bookedForm();
  form.onsubmit=async e=>{
   e.preventDefault();const status=$('#bookedSaveStatus');status.textContent='Saving…';
   const data=Object.fromEntries(new FormData(form));data.monitoring_enabled=form.elements.monitoring_enabled.checked;
-  for(const name of ['booked_rate_percent','booked_product_fee_gbp','mortgage_amount_gbp','property_value_gbp','initial_period_months'])data[name]=data[name]===''?null:Number(data[name]);
-  for(const name of ['repayment_type','rate_type','application_reference','client_email','client_phone','offer_expiry_date','expected_completion_date','notes'])if(data[name]==='')data[name]=null;
+  for(const name of ['booked_rate_percent','booked_product_fee_gbp','mortgage_amount_gbp','property_value_gbp','initial_period_months','mortgage_term_months'])data[name]=data[name]===''?null:Number(data[name]);
+  for(const name of ['booked_product_code','repayment_type','rate_type','application_reference','client_email','client_phone','offer_expiry_date','expected_completion_date','notes'])if(data[name]==='')data[name]=null;
   try{await brokerRequest(editingBookedId?'PATCH':'POST',editingBookedId?{id:editingBookedId,client:data}:{client:data});status.textContent='Saved successfully.';await loadBookedClients();bookedForm();$('#bookedSaveStatus').textContent='Saved successfully.';}catch(error){status.textContent=error.message;}
  };
 }
