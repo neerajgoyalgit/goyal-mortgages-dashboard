@@ -1,12 +1,12 @@
 import { createClient } from '@supabase/supabase-js';
 
 const send=(res,code,body)=>res.status(code).json(body);
-const fields='id,client_name,client_email,client_phone,lender,booked_product_name,booked_rate_percent,booked_product_fee_gbp,mortgage_amount_gbp,property_value_gbp,mortgage_purpose,repayment_type,rate_type,initial_period_months,application_status,application_reference,offer_expiry_date,expected_completion_date,booked_at,monitoring_enabled,notes,created_at,updated_at';
-const allowed=new Set(['client_name','client_email','client_phone','lender','booked_product_name','booked_rate_percent','booked_product_fee_gbp','mortgage_amount_gbp','property_value_gbp','mortgage_purpose','repayment_type','rate_type','initial_period_months','application_status','application_reference','offer_expiry_date','expected_completion_date','booked_at','monitoring_enabled','notes']);
+const fields='id,client_name,client_email,client_phone,lender,booked_product_name,booked_product_code,mortgage_term_months,booked_rate_percent,booked_product_fee_gbp,mortgage_amount_gbp,property_value_gbp,mortgage_purpose,repayment_type,rate_type,initial_period_months,application_status,application_reference,offer_expiry_date,expected_completion_date,booked_at,monitoring_enabled,notes,created_at,updated_at';
+const allowed=new Set(['client_name','client_email','client_phone','lender','booked_product_name','booked_product_code','mortgage_term_months','booked_rate_percent','booked_product_fee_gbp','mortgage_amount_gbp','property_value_gbp','mortgage_purpose','repayment_type','rate_type','initial_period_months','application_status','application_reference','offer_expiry_date','expected_completion_date','booked_at','monitoring_enabled','notes']);
 const enums={mortgage_purpose:['purchase','remortgage','product_transfer','buy_to_let','other'],repayment_type:['repayment','interest_only','part_and_part'],rate_type:['fixed','tracker','variable','other'],application_status:['submitted','offered','exchange','completed','cancelled']};
-const optional=['client_email','client_phone','booked_product_fee_gbp','repayment_type','rate_type','initial_period_months','application_reference','offer_expiry_date','expected_completion_date','notes'];
+const optional=['booked_product_code','mortgage_term_months','client_email','client_phone','booked_product_fee_gbp','repayment_type','rate_type','initial_period_months','application_reference','offer_expiry_date','expected_completion_date','notes'];
 const dates=['offer_expiry_date','expected_completion_date'];
-const textFields=['client_name','client_email','client_phone','lender','booked_product_name','application_reference','notes'];
+const textFields=['booked_product_code','client_name','client_email','client_phone','lender','booked_product_name','application_reference','notes'];
 function validate(raw,partial=false){
  if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('Invalid client details.');
  const keys=Object.keys(raw);if(!keys.length||keys.some(k=>!allowed.has(k)))throw Error('Unsupported field.');
@@ -21,6 +21,7 @@ function validate(raw,partial=false){
   if(typeof v!=='number'||!Number.isFinite(v)||v<0)throw Error('Invalid '+k);
   if(k==='booked_rate_percent'&&v>30)throw Error('Invalid rate');
   if(['mortgage_amount_gbp','property_value_gbp'].includes(k)&&v<=0)throw Error('Mortgage amount and property value must be positive');
+  if(k==='mortgage_term_months'&&(!Number.isInteger(v)||v<1||v>600))throw Error('Mortgage term must be 1–600 months');
   if(k==='initial_period_months'&&(!Number.isInteger(v)||v<=0))throw Error('Invalid period');
   x[k]=v;
  }
