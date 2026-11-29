@@ -21,8 +21,14 @@ export default async function handler(req,res){
  const {data:c,error:ce}=await db.from('broker_clients').select('id,lender,booked_rate_percent,monitoring_enabled,application_status').eq('id',o.broker_client_id).single();
  if(ce)throw ce;
  if(!c.monitoring_enabled||!['submitted','offered','exchange'].includes(c.application_status)||o.review_status==='dismissed'||Number(o.rate_percent)>=Number(c.booked_rate_percent))return send(200,{status:'not_eligible'});
- const {data:q,error:qe}=await db.from('client_rate_alert_queue').insert({observation_id:o.id,broker_client_id:c.id,lender_key:o.lender.trim().toLowerCase(),product_key:o.product_code.trim().toLowerCase(),rate_percent:o.rate_percent,product_fee_gbp:o.product_fee_gbp,booked_rate_percent:c.booked_rate_percent}).select('id').single();
- if(qe?.code==='23505')return send(200,{status:'duplicate'});
+ let {data:q,error:qe}=await db.from('client_rate_alert_queue').insert({observation_id:o.id,broker_client_id:c.id,lender_key:o.lender.trim().toLowerCase(),product_key:o.product_code.trim().toLowerCase(),rate_percent:o.rate_percent,product_fee_gbp:o.product_fee_gbp,booked_rate_percent:c.booked_rate_percent}).select('id,status').single();
+ if(qe?.code==='23505'){
+ if(req.body?.retry!==true)return send(200,{status:'duplicate'});
+ const lookup=await db.from('client_rate_alert_queue').select('id,status').eq('broker_client_id',c.id).eq('lender_key',o.lender.trim().toLowerCase()).eq('product_key',o.product_code.trim().toLowerCase()).eq('rate_percent',o.rate_percent).eq('booked_rate_percent',c.booked_rate_percent).filter('product_fee_gbp',o.product_fee_gbp==null?'is':'eq',o.product_fee_gbp).single();
+ if(lookup.error)throw lookup.error;
+ q=lookup.data;qe=null;
+ if(!['pending','failed'].includes(q.status))return send(200,{status:'duplicate'});
+ }
  if(qe)throw qe;
  // Explicit opt-in; no customer details or contact information in email.
  if(process.env.ENABLE_CLIENT_RATE_ALERTS!=='true')return send(200,{status:'queued'});
@@ -31,11 +37,11 @@ export default async function handler(req,res){
  const {data:current,error:checkError}=await db.from('broker_clients').select('monitoring_enabled,application_status').eq('id',c.id).single();
  if(checkError)throw checkError;
  if(!current.monitoring_enabled||!['submitted','offered','exchange'].includes(current.application_status)){await db.from('client_rate_alert_queue').update({status:'dismissed'}).eq('id',q.id);return send(200,{status:'not_eligible'});}
- const {data:claim,error:claimError}=await db.from('client_rate_alert_queue').update({status:'sending'}).eq('id',q.id).eq('status','pending').select('id').maybeSingle();
+ const {data:claim,error:claimError}=await db.from('client_rate_alert_queue').update({status:'sending'}).eq('id',q.id).eq('status',q.status).select('id').maybeSingle();
  if(claimError)throw claimError;if(!claim)return send(200,{status:'duplicate'});
- const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json','Idempotency-Key':'client-rate-alert/'+q.id},body:JSON.stringify({from,to:[to],subject:'Mortgage rate opportunity — adviser review required',text:'A lower rate was recorded for a monitored application. Sign in to your private adviser dashboard to verify product suitability and fees. This is not a confirmed switching recommendation.'})});
- const {error:updateError}=await db.from('client_rate_alert_queue').update(response.ok?{status:'sent',sent_at:new Date().toISOString()}:{status:'failed'}).eq('id',q.id);
+ const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json','Idempotency-Key':'client-rate-alert/'+q.id},body:JSON.stringify({from,to:[to],subject:'Mortgage rate opportunity — adviser review required',text:'A lower rate was recorded for a monitored application. Booked rate: '+c.booked_rate_percent+'%. Observed rate: '+o.rate_percent+'%. Observed product fee: '+(o.product_fee_gbp==null?'Unknown':'GBP '+o.product_fee_gbp)+'. Sign in to your private adviser dashboard to verify product suitability and fees. This is not a confirmed switching recommendation.'})});
+ const {error:updateError}=await db.from('client_rate_alert_queue').update(response.ok?{status:'sent',sent_at:new Date().toISOString()}:{status:([400,401,403,422,429].includes(response.status)?'failed':'sending')}).eq('id',q.id);
  if(updateError)throw updateError;
- return send(200,{status:response.ok?'sent':'failed'});
+ return send(200,{status:response.ok?'sent':([400,401,403,422,429].includes(response.status)?'failed':'delivery_uncertain')});
  }catch(e){console.error('Rate alert error',e?.code||e?.name);return send(500,{error:'Unable to process rate alert'});}
 }
